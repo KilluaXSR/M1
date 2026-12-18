@@ -1,0 +1,80 @@
+name: Extract M1 documentation
+
+on:
+  push:
+    paths:
+      - "0.0.zip"
+      - ".github/workflows/extract-docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extract-m1-docs
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract Markdown files safely
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+
+          archive = Path("0.0.zip")
+          destination = Path("extracted")
+          if not archive.is_file():
+              raise SystemExit("0.0.zip was not found")
+
+          if destination.exists():
+              shutil.rmtree(destination)
+          destination.mkdir(parents=True)
+
+          total_bytes = 0
+          extracted = []
+          with ZipFile(archive) as zf:
+              for info in zf.infolist():
+                  if info.is_dir() or not info.filename.lower().endswith(".md"):
+                      continue
+                  member = PurePosixPath(info.filename)
+                  if member.is_absolute() or ".." in member.parts:
+                      raise SystemExit(f"Unsafe archive path: {info.filename}")
+                  total_bytes += info.file_size
+                  if total_bytes > 20 * 1024 * 1024:
+                      raise SystemExit("Markdown extraction exceeds 20 MiB limit")
+                  target = destination.joinpath(*member.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with zf.open(info) as source, target.open("wb") as output:
+                      shutil.copyfileobj(source, output)
+                  extracted.append(str(target))
+
+          if not extracted:
+              raise SystemExit("No Markdown (.md) files were found in 0.0.zip")
+
+          print(f"Extracted {len(extracted)} Markdown files:")
+          for name in extracted:
+              print(f" - {name}")
+          PY
+
+      - name: Commit extracted documentation
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A extracted/
+          if git diff --cached --quiet; then
+            echo "No documentation changes to commit."
+          else
+            git commit -m "docs: extract M1 documentation archive"
+            git push
+          fi
