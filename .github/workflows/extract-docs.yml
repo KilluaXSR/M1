@@ -2,9 +2,7 @@ name: Extract M1 documentation
 
 on:
   push:
-    paths:
-      - "0.0.zip"
-      - ".github/workflows/extract-docs.yml"
+    branches: [main]
   workflow_dispatch:
 
 permissions:
